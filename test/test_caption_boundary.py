@@ -1,4 +1,4 @@
-from backend.inpaint.caption_auto.caption_texture import outlined_ink
+from backend.inpaint.caption_auto.caption_texture import outlined_ink, restore_plate_grain
 from backend.inpaint.caption_auto.caption_reference import restore_visible_background
 from backend.inpaint.caption_auto.caption_layout import StableComposite
 import unittest
@@ -7,6 +7,29 @@ import numpy as np
 from backend.inpaint.caption_auto.caption_texture import blend_opaque_plate, caption_shadow, clipped_descenders, overlapping_descenders
 
 class TestBoundary(unittest.TestCase):
+    def test_plate_grain_needs_clear_matching_texture_and_respects_mask(self):
+        rng = np.random.default_rng(17)
+        texture = rng.normal(132, 13, (180, 220)).clip(0, 255).astype(np.uint8)
+        scene = cv2.cvtColor(texture, cv2.COLOR_GRAY2RGB)
+        x, y, w, h = 44, 75, 94, 30
+        component = np.full((h, w), 255, np.uint8)
+        component[:3, :7] = 0
+        hidden = np.zeros(scene.shape[:2], np.uint8)
+        hidden[y:y+h, x:x+w] = component
+        frame = scene.copy()
+        frame[hidden != 0] = 0
+        fill = np.full((h, w, 3), 132, np.float32)
+        recovered = restore_plate_grain(frame, hidden, (x,y,w,h), component, fill)
+        self.assertGreater(recovered[8:-8, 8:-8].std(), 5)
+        np.testing.assert_array_equal(recovered[component == 0], fill[component == 0])
+        # Other detected captions occupy both potential donors.
+        hidden[:y-10] = hidden[y+h+10:] = 255
+        np.testing.assert_array_equal(restore_plate_grain(frame, hidden, (x,y,w,h), component, fill), fill)
+        hidden[:] = 0
+        hidden[y:y+h, x:x+w] = component
+        flat = np.full_like(scene, 132)
+        np.testing.assert_array_equal(restore_plate_grain(flat, hidden, (x,y,w,h), component, fill), fill)
+
     def test_opaque_plate_mask_keeps_dim_saturated_letters_next_to_white_letters(self):
         rgb = np.full((110, 410, 3), (135, 102, 85), np.uint8)
         selected = np.zeros(rgb.shape[:2], np.uint8)

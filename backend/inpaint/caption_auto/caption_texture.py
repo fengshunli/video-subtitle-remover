@@ -229,6 +229,69 @@ def soften_profile_streaks(source, mask, crop, component, surface, height):
     return surface + strength * (tone + (detail * np.minimum(distance/6, 1))[:, :, None])
 
 
+def restore_plate_grain(source, excluded, bounds, component, fill):
+    """Continue fine grain on both sides of a textured surface under an opaque plate."""
+    x, y, w, h = bounds
+    if h < 20:
+        return fill
+    band = min(24, max(16, h // 4))
+    # Quantize the displacement so a one-pixel OCR box wobble does not move the weave.
+    step = ((h + band + 15) // 16) * 16
+    margin = band + 8  # Include the filter footprint of the comparison rim.
+    top, left = max(0, y-step-margin), max(0, x-margin)
+    crop = np.s_[top:y+h+step+margin, left:x+w+margin]
+    image = source[crop]
+    x, y = x-left, y-top
+    # Every pixel in the high-pass filter must be outside all detected captions.
+    clear = cv2.erode((excluded[crop] == 0).astype(np.uint8), np.ones((17, 17), np.uint8),
+                      borderType=cv2.BORDER_CONSTANT, borderValue=0) != 0
+    gray = cv2.cvtColor(image, cv2.COLOR_RGB2GRAY).astype(np.float32)
+    grain = gray - cv2.GaussianBlur(gray, (17, 17), 3)
+    tone = cv2.GaussianBlur(image, (17, 17), 3).astype(np.float32)
+    rim = np.zeros(clear.shape, bool)
+    rim[max(0,y-band):y+h+band, max(0,x-band):x+w+band] = True
+    rim &= clear
+    if np.count_nonzero(rim) < w:
+        return fill
+    strength = np.median(np.abs(grain[rim]))
+    if strength < 4:
+        return fill
+    ry, rx = np.nonzero(rim)
+    selected = component != 0
+    best_cost, best_detail = 38., None
+    for offset in (-step, step):
+        donor_y = y + offset
+        if donor_y < 0 or donor_y+h > len(image):
+            continue
+        donor = np.s_[donor_y:donor_y+h, x:x+w]
+        if not clear[donor][selected].all():
+            continue
+        aligned = (ry+offset >= 0) & (ry+offset < len(image))
+        rows, cols = ry[aligned], rx[aligned]
+        valid = clear[rows+offset, cols]
+        rows, cols = rows[valid], cols[valid]
+        if len(rows) < .6 * len(ry):
+            continue
+        detail = grain[donor]
+        energy = np.median(np.abs(detail[selected]))
+        if not .55*strength <= energy <= 1.8*strength:
+            continue
+        error = np.abs(tone[rows, cols] - tone[rows+offset, cols]).max(axis=1)
+        cost = np.median(error) + .5*np.percentile(error, 85) + abs(energy-strength)
+        if cost < best_cost:
+            best_cost, best_detail = cost, detail
+    if best_detail is None:
+        return fill
+    limit = np.percentile(np.abs(grain[rim]), 90)
+    residual = np.clip(best_detail, -limit, limit)
+    base = cv2.GaussianBlur(fill, (0, 0), max(3, h*.09))
+    # Keep the low-frequency colour of the reconstruction. Inject only luminance
+    # variation and join it gradually at the true write boundary.
+    distance = cv2.distanceTransform(np.pad(component, 1), cv2.DIST_L2, 3)[1:-1, 1:-1]
+    alpha = np.minimum(distance / 8, 1)[:, :, None]
+    return fill + alpha * (base + .8*residual[:, :, None] - fill)
+
+
 def blend_opaque_plate(source, output, mask):
     """Join a dense black subtitle plate to its exposed background at native resolution."""
     plates = []
@@ -277,6 +340,10 @@ def blend_opaque_plate(source, output, mask):
         if visible.any() and np.mean(detail[visible] < 3) >= .65:
             plates.append((x, y, width, height))
             surface = soften_profile_streaks(source, mask, crop, local_mask, surface, height)
+        elif visible.any() and np.median(detail[visible]) >= 4:
+            area = np.s_[iy:iy+height, ix:ix+width]
+            surface[area] = restore_plate_grain(source, mask, (x, y, width, height),
+                                                 component, surface[area])
         pixels = np.rint(surface[iy:iy+height, ix:ix+width]).clip(0, 255).astype(np.uint8)
         np.copyto(dest, pixels, where=component[:, :, None] != 0)
     if outlined:
