@@ -46,7 +46,7 @@ def create_mask(size, coords_list):
                           (x2, y2), (255, 255, 255), thickness=-1)
     return mask
 
-def get_inpaint_area_by_mask(W, H, h, mask, multiple=1):
+def get_inpaint_area_by_mask(W, H, h, mask, multiple=1, *, cover_tall=False):
     """
     获取字幕去除区域，根据mask来确定需要填补的区域和高度，
     并根据模型要求调整区域大小为指定倍数
@@ -144,6 +144,16 @@ def get_inpaint_area_by_mask(W, H, h, mask, multiple=1):
         min_y = min([island[0] for island in group])
         max_y = max([island[1] for island in group])
         
+        # STTN-AUTO uses a fixed-height model input. A tall selection must
+        # reach every requested row, including the last partial window.
+        if cover_tall and max_y - min_y > h:
+            for start in range(min_y, max_y, h):
+                top = min(start, max_y - h)
+                area = (int(top), int(top + h), 0, W)
+                if area not in inpaint_area:
+                    inpaint_area.append(area)
+            continue
+
         # 计算组的中心点
         center_y = sum([island[2] for island in group]) // len(group)
         

@@ -51,8 +51,8 @@ class STTNInpaint:
         H_ori = int(H_ori + 0.5)
         W_ori = int(W_ori + 0.5)
         # 确定去字幕的垂直高度部分
-        split_h = int(W_ori * 3 / 16)
-        inpaint_area = get_inpaint_area_by_mask(W_ori, H_ori, split_h, mask)
+        split_h = max(1, min(H_ori, int(W_ori * 3 / 16)))
+        inpaint_area = get_inpaint_area_by_mask(W_ori, H_ori, split_h, mask, cover_tall=True)
         # 初始化帧存储变量
         # 高分辨率帧存储列表（浅拷贝 + 逐帧 copy，避免 deepcopy 开销）
         frames_hr = [f.copy() for f in input_frames]
@@ -214,7 +214,7 @@ class STTNAutoInpaint:
                 writer = cv2.VideoWriter(self.video_out_path, cv2.VideoWriter_fourcc(*"mp4v"), frame_info['fps'], (frame_info['W_ori'], frame_info['H_ori']))
             
             # 计算分割高度，用于确定修复区域的大小
-            split_h = int(frame_info['W_ori'] * 3 / 16)
+            split_h = max(1, min(frame_info['H_ori'], int(frame_info['W_ori'] * 3 / 16)))
 
             if input_mask is None:
                 # 读取掩码
@@ -224,7 +224,7 @@ class STTNAutoInpaint:
                 mask = mask[:, :, None]
 
             # 得到修复区域位置
-            inpaint_area = get_inpaint_area_by_mask(frame_info['W_ori'], frame_info['H_ori'], split_h, mask)
+            inpaint_area = get_inpaint_area_by_mask(frame_info['W_ori'], frame_info['H_ori'], split_h, mask, cover_tall=True)
             # 根据可用显存动态调整 clip_gap，避免 OOM
             effective_clip_gap = self.clip_gap
             vram_mb = HardwareAccelerator.instance().get_available_vram_mb()

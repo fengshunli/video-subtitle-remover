@@ -249,6 +249,12 @@ class SubtitleRemover:
         使用sttn对选中区域进行重绘，不进行字幕检测
         """
         self.append_output(tr['Main']['ProcessingStartRemovingSubtitles'])
+        if (not self.gui_mode and not self.ab_sections and
+                any(tuple(area) == (0, self.frame_height, 0, self.frame_width)
+                    for area in self.sub_areas)):
+            from backend.inpaint.caption_auto import render_captions
+            render_captions(self, tbar)
+            return
         mask_area_coordinates = []
         for sub_area in self.sub_areas:
             ymin, ymax, xmin, xmax = sub_area

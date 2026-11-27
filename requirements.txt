@@ -26,3 +26,4 @@ je-showinfilemanager==1.1.6a4
 # do not upgrade, windows 10/11 compatable issues, check hardware_acclerator.py:100
 #onnxruntime-directml==1.20.1; sys_platform == 'win32'
 #onnxruntime==1.22.0; sys_platform == 'darwin'
+rapidocr-onnxruntime==1.4.4
